@@ -1,0 +1,312 @@
+import type { ColorRGBA, ModelIds, OthersMode, PsetInstance, PsetPort, Rule, RuleSet, ViewerPort } from "./types";
+import { guidFromLink, hexToRgba, log, sleep } from "./util";
+
+interface Entry {
+  v: number;
+  link: string;
+  props: Record<string, unknown>;
+}
+
+const OTHERS: Record<Exclude<OthersMode, "unchanged">, ColorRGBA> = {
+  grey: { r: 170, g: 174, b: 179, a: 255 },
+  transparent: { r: 200, g: 200, b: 200, a: 38 },
+};
+
+const keyOf = (c: ColorRGBA) => `${c.r},${c.g},${c.b},${c.a}`;
+const defKey = (libId: string, defId: string) => `${libId}|${defId}`;
+
+/** Zeichenkettenwert einer Eigenschaft (Zahlen, Wahrheitswerte und Listen werden umgewandelt). */
+function valueText(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (Array.isArray(v)) return v.map(valueText).join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+export function ruleMatches(rule: Rule, entry: Entry | undefined): boolean {
+  if (!entry) return false;
+  if (!rule.prop) return rule.condition === "exists";
+  const raw = entry.props[rule.prop];
+  const text = valueText(raw).trim();
+  const want = (rule.value ?? "").trim().toLowerCase();
+  switch (rule.condition) {
+    case "exists":
+      return text !== "";
+    case "equals":
+      return text.toLowerCase() === want;
+    case "contains":
+      return want !== "" && text.toLowerCase().includes(want);
+  }
+}
+
+export interface EngineStatus {
+  busy: boolean;
+  message: string;
+  colored: number;
+  lastRun?: Date;
+}
+
+/**
+ * Wertet einen Regelsatz aus und färbt die Objekte aller geladenen Modelle ein.
+ * - Vollständige Auswertung: beim Aktivieren, nach Laden von Modellen/Ansichten.
+ * - Differenz-Auswertung: beim Polling und im Schnellpfad (nur geänderte Objekte werden neu gefärbt).
+ */
+export class Engine {
+  ruleSet: RuleSet | null = null;
+  enabled = true;
+  status: EngineStatus = { busy: false, message: "Bereit", colored: 0 };
+  onStatus: () => void = () => {};
+
+  /** Pset-Daten je Definition: GUID → Eintrag */
+  private cache = new Map<string, Map<string, Entry>>();
+  /** Aktuell gesetzte Farbe je GUID (Schlüssel) */
+  private applied = new Map<string, string>();
+  /** GUID → Laufzeit-ID je Modell */
+  private runtime = new Map<string, Map<string, number>>();
+  private queue: Promise<void> = Promise.resolve();
+  private pollTimer: ReturnType<typeof setInterval> | undefined;
+  private recheckTimers: ReturnType<typeof setTimeout>[] = [];
+
+  constructor(private viewer: ViewerPort, private pset: PsetPort) {}
+
+  private setStatus(p: Partial<EngineStatus>) {
+    this.status = { ...this.status, ...p };
+    this.onStatus();
+  }
+
+  /** Führt Aufgaben nacheinander aus, damit sich Einfärbungen nicht überlagern. */
+  private run(label: string, job: () => Promise<void>): Promise<void> {
+    this.queue = this.queue
+      .catch(() => undefined)
+      .then(async () => {
+        this.setStatus({ busy: true, message: label });
+        try {
+          await job();
+          this.setStatus({ busy: false, lastRun: new Date(), message: this.summary() });
+        } catch (e) {
+          log.add(`${label}: ${String(e)}`);
+          this.setStatus({ busy: false, message: `Fehler: ${String((e as Error).message ?? e)}` });
+        }
+      });
+    return this.queue;
+  }
+
+  private summary(): string {
+    if (!this.enabled || !this.ruleSet) return "Farbregel ausgeschaltet";
+    return `${this.ruleSet.name}: ${this.status.colored} Objekte eingefärbt`;
+  }
+
+  private usedDefs(): { libId: string; defId: string }[] {
+    const seen = new Map<string, { libId: string; defId: string }>();
+    for (const r of this.ruleSet?.rules ?? []) seen.set(defKey(r.libId, r.defId), { libId: r.libId, defId: r.defId });
+    return [...seen.values()];
+  }
+
+  private colorFor(guid: string): ColorRGBA | null {
+    for (const rule of this.ruleSet?.rules ?? []) {
+      const entry = this.cache.get(defKey(rule.libId, rule.defId))?.get(guid);
+      if (ruleMatches(rule, entry)) return hexToRgba(rule.color, rule.transparency);
+    }
+    return null;
+  }
+
+  private othersColor(): ColorRGBA | "reset" {
+    const m = this.ruleSet?.others ?? "unchanged";
+    return m === "unchanged" ? "reset" : OTHERS[m];
+  }
+
+  private store(libId: string, defId: string, items: PsetInstance[], replace: boolean): string[] {
+    const k = defKey(libId, defId);
+    const old = this.cache.get(k) ?? new Map<string, Entry>();
+    const next = replace ? new Map<string, Entry>() : new Map(old);
+    const changed: string[] = [];
+    for (const p of items) {
+      const g = guidFromLink(p.link);
+      if (!g) continue;
+      const prev = old.get(g);
+      next.set(g, { v: p.v, link: p.link, props: (p.props ?? {}) as Record<string, unknown> });
+      if (!prev || prev.v !== p.v) changed.push(g);
+    }
+    if (replace) for (const g of old.keys()) if (!next.has(g)) changed.push(g);
+    this.cache.set(k, next);
+    return changed;
+  }
+
+  private async fetchAll(): Promise<string[]> {
+    const changed: string[] = [];
+    for (const { libId, defId } of this.usedDefs()) {
+      const items = await this.pset.listByDefinition(libId, defId);
+      changed.push(...this.store(libId, defId, items, true));
+    }
+    return changed;
+  }
+
+  private allGuids(): string[] {
+    const s = new Set<string>();
+    for (const { libId, defId } of this.usedDefs()) this.cache.get(defKey(libId, defId))?.forEach((_, g) => s.add(g));
+    for (const g of this.applied.keys()) s.add(g);
+    return [...s];
+  }
+
+  /** Ordnet GUIDs den Laufzeit-IDs aller geladenen Modelle zu (nur fehlende werden nachgeschlagen). */
+  private async mapGuids(guids: string[], refresh = false): Promise<void> {
+    const models = await this.viewer.getLoadedModels();
+    const ids = new Set(models.map((m) => m.id));
+    for (const k of [...this.runtime.keys()]) if (!ids.has(k)) this.runtime.delete(k);
+    for (const m of models) {
+      if (refresh || !this.runtime.has(m.id)) this.runtime.set(m.id, new Map());
+      const map = this.runtime.get(m.id)!;
+      const missing = guids.filter((g) => !map.has(g));
+      if (!missing.length) continue;
+      const found = await this.viewer.guidsToRuntime(m.id, missing);
+      found.forEach((id, g) => map.set(g, id));
+      // Nicht gefundene merken (-1), damit sie nicht bei jedem Polling erneut abgefragt werden.
+      missing.forEach((g) => map.has(g) || map.set(g, -1));
+    }
+  }
+
+  private targets(guids: string[]): ModelIds[] {
+    const out: ModelIds[] = [];
+    this.runtime.forEach((map, modelId) => {
+      const ids: number[] = [];
+      for (const g of guids) {
+        const id = map.get(g);
+        if (id !== undefined && id >= 0) ids.push(id);
+      }
+      if (ids.length) out.push({ modelId, ids });
+    });
+    return out;
+  }
+
+  /** Setzt Farben gebündelt: ein Viewer-Aufruf je Farbe (über alle Modelle). */
+  private async paint(guids: string[], full = false): Promise<void> {
+    const groups = new Map<string, { color: ColorRGBA | "reset"; guids: string[] }>();
+    const others = this.othersColor();
+    for (const g of guids) {
+      const c = this.colorFor(g);
+      const key = c ? keyOf(c) : "others";
+      if (full && !c) continue; // bei vollständiger Auswertung sind die übrigen bereits gesetzt
+      if (this.applied.get(g) === key || (!c && !this.applied.has(g))) continue;
+      if (!groups.has(key)) groups.set(key, { color: c ?? others, guids: [] });
+      groups.get(key)!.guids.push(g);
+      if (c) this.applied.set(g, key);
+      else this.applied.delete(g);
+    }
+    for (const { color, guids: gs } of groups.values()) {
+      await this.viewer.setColor(this.targets(gs), color);
+    }
+    this.status.colored = this.applied.size;
+  }
+
+  /** Vollständige Neuauswertung und Einfärbung. */
+  applyFull(reason: string, refetch = true): Promise<void> {
+    return this.run("Werte Regeln aus …", async () => {
+      if (!this.enabled || !this.ruleSet) return;
+      if (refetch) await this.fetchAll();
+      this.applied.clear();
+      const guids = this.allGuids();
+      await this.mapGuids(guids, true);
+      const others = this.othersColor();
+      await this.viewer.setColor("all", others);
+      await this.paint(guids, true);
+      log.add(`Vollständig angewendet (${reason}): ${this.applied.size} Objekte.`);
+    });
+  }
+
+  /** Polling: lädt die verwendeten Definitionen und färbt nur geänderte Objekte neu. */
+  poll(): Promise<void> {
+    return this.run("Prüfe auf Änderungen …", async () => {
+      if (!this.enabled || !this.ruleSet) return;
+      const changed = await this.fetchAll();
+      if (!changed.length) return;
+      await this.mapGuids(changed);
+      await this.paint(changed);
+      log.add(`Polling: ${changed.length} geänderte Objekte neu ausgewertet.`);
+    });
+  }
+
+  /** Schnellpfad: prüft nur die ausgewählten Objekte (z. B. nach Bearbeitung im Eigenschaftenpanel). */
+  checkSelection(): Promise<void> {
+    return this.run("Prüfe Auswahl …", async () => {
+      if (!this.enabled || !this.ruleSet) return;
+      const sel = await this.viewer.getSelection();
+      const guids: string[] = [];
+      for (const s of sel) guids.push(...(await this.viewer.runtimeToGuids(s.modelId, s.ids.slice(0, 200))));
+      if (!guids.length) return;
+      const changed: string[] = [];
+      for (const { libId, defId } of this.usedDefs()) {
+        const map = this.cache.get(defKey(libId, defId)) ?? new Map<string, Entry>();
+        const template = map.values().next().value?.link;
+        const keys = guids.map((g) => ({ link: map.get(g)?.link ?? linkFor(g, template), libId, defId }));
+        const items = await this.pset.batchGet(keys);
+        const got = new Set(items.map((i) => guidFromLink(i.link)));
+        changed.push(...this.store(libId, defId, items, false));
+        // Attribut entfernt?
+        for (const g of guids) {
+          if (map.has(g) && !got.has(g)) {
+            this.cache.get(defKey(libId, defId))!.delete(g);
+            changed.push(g);
+          }
+        }
+      }
+      if (!changed.length) return;
+      await this.mapGuids(changed);
+      await this.paint([...new Set(changed)]);
+      log.add(`Auswahl: ${changed.length} Objekte neu ausgewertet.`);
+    });
+  }
+
+  /** Nach einer Auswahländerung kurz hintereinander nachprüfen (Zeit zum Bearbeiten der Attribute). */
+  scheduleSelectionChecks(): void {
+    this.recheckTimers.forEach(clearTimeout);
+    this.recheckTimers = [2000, 8000, 20000, 45000].map((ms) => setTimeout(() => void this.checkSelection(), ms));
+  }
+
+  startPolling(seconds: number): void {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
+    if (seconds > 0) this.pollTimer = setInterval(() => void this.poll(), Math.max(10, seconds) * 1000);
+  }
+
+  async activate(set: RuleSet | null): Promise<void> {
+    this.ruleSet = set;
+    this.cache.clear();
+    await this.applyFull("Regelsatz gewechselt");
+  }
+
+  async setEnabled(on: boolean): Promise<void> {
+    this.enabled = on;
+    if (on) await this.applyFull("eingeschaltet");
+    else await this.resetColors();
+  }
+
+  /** Setzt alle Farben im Viewer zurück. */
+  resetColors(): Promise<void> {
+    return this.run("Setze Farben zurück …", async () => {
+      await this.viewer.setColor("all", "reset");
+      this.applied.clear();
+      this.status.colored = 0;
+    });
+  }
+
+  /** Neu laden von Modellen: Zuordnung neu aufbauen; kurz warten, bis der Viewer bereit ist. */
+  async onModelsChanged(): Promise<void> {
+    await sleep(500);
+    await this.applyFull("Modelle geändert", false);
+  }
+
+  /** Bekannte Werte einer Eigenschaft (für Vorschläge im Regel-Editor). */
+  knownValues(libId: string, defId: string, prop: string): string[] {
+    const s = new Set<string>();
+    this.cache.get(defKey(libId, defId))?.forEach((e) => {
+      const t = valueText(e.props[prop]).trim();
+      if (t) s.add(t);
+    });
+    return [...s].sort().slice(0, 100);
+  }
+}
+
+function linkFor(guid: string, template?: string): string {
+  if (template && template.includes("%")) return `frn:entity:${encodeURIComponent(guid)}`;
+  return `frn:entity:${guid}`;
+}

@@ -1,0 +1,22 @@
+{
+  "name": "tc-farbregeln",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Trimble Connect 3D-Viewer-Erweiterung: Farbregeln auf Basis von Property-Set-Attributen",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "trimble-connect-workspace-api": "0.3.40"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@vitejs/plugin-basic-ssl": "^2.0.0",
+    "typescript": "^5.6.0",
+    "vite": "^6.0.0"
+  }
+}
