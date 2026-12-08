@@ -32,7 +32,12 @@ export function looseNorm(s: string): string {
 export function ruleMatches(rule: Rule, entry: Entry | undefined): boolean {
   if (!entry) return false;
   if (!rule.prop) return rule.condition === "exists";
-  const raw = entry.props[rule.prop];
+  let raw = entry.props[rule.prop];
+  if (raw === undefined) {
+    // Schlüssel kann sich in Schreibweise unterscheiden
+    const k = Object.keys(entry.props).find((x) => x.trim().toLowerCase() === rule.prop.trim().toLowerCase());
+    if (k) raw = entry.props[k];
+  }
   const text = valueText(raw).trim();
   const want = (rule.value ?? "").trim().toLowerCase();
   switch (rule.condition) {

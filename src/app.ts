@@ -88,6 +88,17 @@ export class App {
       log.add(`Bibliotheken: ${String(e)}`);
     }
     this.builtin = buildBuiltinRuleSet(this.d.catalog.definitions, this.d.catalog.libNames());
+    log.add(
+      `Feste Regel: ${this.builtin.rules.map((r) => `${r.libName ?? r.libId} › ${r.defName} (${r.defId}) › ${r.prop}`).filter((v, i, a) => a.indexOf(v) === i).join("; ") || "keine"}`,
+    );
+    for (const d of this.d.catalog.definitions) log.add(`Eigenschaftssatz ${d.name} (${d.id}): ${d.props.map((p) => `${p.label}=${p.key}`).join(", ") || "Schema ohne erkannte Eigenschaften"}`);
+    // Gefundene Bibliotheken dauerhaft merken, damit die Suche beim nächsten Start nicht vom Zufall abhängt.
+    const newIds = [...this.d.catalog.discoveredLibIds].filter((id) => !this.config.libraryIds.includes(id));
+    if (newIds.length && this.d.catalog.libraries.some((l) => newIds.includes(l.id))) {
+      void this.persist((c) => {
+        c.libraryIds = [...new Set([...c.libraryIds, ...newIds])];
+      }, `Bibliothek(en) gespeichert: ${newIds.join(", ")}`);
+    }
     if (this.builtin.rules.some((r) => r.libId === "viewer"))
       log.add(`Eigenschaftssatz „${BUILTIN_SPECS[0].defName}“ nicht im Property Set Service gefunden – Werte werden aus den Objekteigenschaften im Viewer gelesen.`);
   }
