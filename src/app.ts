@@ -4,7 +4,7 @@ import type { Engine } from "./engine";
 import { localCache } from "./rest";
 import type { Condition, OthersMode, Rule, RuleSet, SharedConfig, StorePort, ViewInfo, ViewerPort } from "./types";
 import { ConflictError } from "./types";
-import { esc, log, uid } from "./util";
+import { APP_VERSION, esc, log, uid } from "./util";
 
 const DEFAULT_CONFIG: SharedConfig = { schema: 1, ruleSets: [], viewBindings: [], libraryIds: [], pollSeconds: 60 };
 
@@ -581,6 +581,7 @@ export class App {
           : `<p class="muted">Keine. Modelle laden und „Bibliotheken suchen“ antippen oder ID eintragen.</p>`
       }
       <p class="muted">Gespeichert für alle Projektmitglieder in: <code>${esc(this.d.store.location)}</code>${c.updatedAt ? `<br>Zuletzt geändert: ${new Date(c.updatedAt).toLocaleString("de-DE")}` : ""}</p>
+      <p class="muted">Version ${esc(APP_VERSION)}</p>
       <details><summary>Diagnose</summary><pre id="log" class="log"></pre></details>`;
   }
 }

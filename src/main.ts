@@ -5,7 +5,7 @@ import { connectToConnect, WorkspaceViewer } from "./connect";
 import { DemoPset, DemoStore, DemoViewer, DemoWorld, renderDemoViewer } from "./demo";
 import { Engine } from "./engine";
 import { FolderStore, PsetClient, resolveRegion } from "./rest";
-import { debounce, esc, log } from "./util";
+import { APP_VERSION, debounce, esc, log } from "./util";
 
 const root = document.getElementById("app")!;
 
@@ -14,7 +14,7 @@ const inConnect = window.parent !== window && !new URLSearchParams(location.sear
 
 async function startConnect(): Promise<void> {
   const { api, events, getToken } = await connectToConnect();
-  log.add("Mit Trimble Connect verbunden.");
+  log.add(`Mit Trimble Connect verbunden (Version ${APP_VERSION}).`);
   await getToken();
   const project = await api.project.getProject();
   const region = await resolveRegion(getToken, project.id, project.location);
@@ -73,5 +73,5 @@ async function startDemo(): Promise<void> {
 (inConnect ? startConnect() : startDemo()).catch((e) => {
   log.add(`Start fehlgeschlagen: ${String(e)}`);
   root.innerHTML = `<div class="notice">Die Erweiterung konnte nicht starten.<br>${esc((e as Error).message ?? e)}</div>
-    <pre class="log">${esc(log.lines.join("\n"))}</pre>`;
+    <pre class="log">${esc(log.lines.join("\n"))}</pre><p class="muted">Version ${esc(APP_VERSION)}</p>`;
 });

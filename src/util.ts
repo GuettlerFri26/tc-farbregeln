@@ -1,3 +1,7 @@
+declare const __APP_VERSION__: string;
+/** Build-Version (Commit bzw. Zeitstempel), zur Kontrolle im Panel angezeigt. */
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
+
 export function uid(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
