@@ -46,8 +46,44 @@ export interface RegionEndpoints {
 interface Server {
   location?: string;
   origin?: string;
+  awsRegion?: string;
   tcApi?: string;
   psetApi?: string;
+}
+
+/** Pset-Endpunkte je AWS-Region (wie im offiziellen trimble-connect-sdk hinterlegt). */
+const PSET_BY_AWS_REGION: Record<string, string> = {
+  "us-east-1": "https://pset-api.us-east-1.connect.trimble.com/v1/",
+  "eu-west-1": "https://pset-api.eu-west-1.connect.trimble.com/v1/",
+  "eu-west-2": "https://pset-api.eu-west-2.connect.trimble.com/v1/",
+  "ap-southeast-1": "https://pset-api.ap-southeast-1.connect.trimble.com/v1/",
+  "ap-southeast-2": "https://pset-api.ap-southeast-2.connect.trimble.com/v1/",
+};
+
+/** Ergänzt fehlendes Protokoll („//host“ oder „host/…“) und abschließenden Schrägstrich. */
+function absUrl(u: string): string {
+  let x = u.trim();
+  if (x.startsWith("//")) x = "https:" + x;
+  else if (!/^https?:\/\//i.test(x)) x = "https://" + x;
+  return slash(x);
+}
+
+/** Core-API-Basis eines Servers: wie im SDK aus „origin“ gebildet, sonst aus „tcApi“. */
+function tcCandidates(s: Server): string[] {
+  const out: string[] = [];
+  if (s.origin) out.push(absUrl(s.origin.replace(/\/+$/, "") + "/tc/api/2.0/"));
+  if (s.tcApi) {
+    const t = absUrl(s.tcApi);
+    out.push(/\/tc\/api\/2\.0\/$/.test(t) ? t : t + (t.endsWith("/tc/") ? "api/2.0/" : "tc/api/2.0/"));
+    out.push(t);
+  }
+  return [...new Set(out)];
+}
+
+function psetOf(s: Server): string | null {
+  if (s.psetApi) return absUrl(s.psetApi);
+  if (s.awsRegion && PSET_BY_AWS_REGION[s.awsRegion]) return PSET_BY_AWS_REGION[s.awsRegion];
+  return null;
 }
 
 /**
@@ -55,25 +91,39 @@ interface Server {
  * (Zuordnung Projektstandort → Dienst-URLs) und liest die Stammordner-ID des Projekts.
  */
 export async function resolveRegion(token: TokenFn, projectId: string, location?: string): Promise<RegionEndpoints> {
-  const servers = await http<Server[]>(token, MASTER_API + "regions");
-  const tcOf = (s: Server) => slash(s.tcApi ?? `https:${s.origin}/tc/api/2.0/`);
+  const raw = await http<unknown>(token, MASTER_API + "regions");
+  const servers: Server[] = Array.isArray(raw) ? raw : ((raw as { items?: Server[] })?.items ?? []);
+  log.add(
+    `Regionen: ${servers.length} (${servers
+      .map((s) => `${s.location ?? "?"}/${s.awsRegion ?? "?"}: origin=${s.origin ?? "-"} tcApi=${s.tcApi ?? "-"} psetApi=${s.psetApi ?? "-"}`)
+      .join("; ")}), Projektstandort: ${location ?? "unbekannt"}`,
+  );
   const loc = (location ?? "").toLowerCase();
-  const ordered = [
-    ...servers.filter((s) => loc && (s.location ?? "").toLowerCase() === loc),
-    ...servers.filter((s) => !(loc && (s.location ?? "").toLowerCase() === loc)),
-  ];
+  const isLoc = (s: Server) => !!loc && [s.location, s.awsRegion].some((v) => (v ?? "").toLowerCase() === loc);
+  const ordered = [...servers.filter(isLoc), ...servers.filter((s) => !isLoc(s))];
+  const errors: string[] = [];
   for (const s of ordered) {
-    if (!s.psetApi) continue;
-    try {
-      const project = await http<{ rootId: string }>(token, tcOf(s) + `projects/${encodeURIComponent(projectId)}`);
-      const ep = { tcApi: tcOf(s), psetApi: slash(s.psetApi), rootId: project.rootId };
-      log.add(`Region: ${s.location ?? "?"} (${shortUrl(ep.psetApi)})`);
-      return ep;
-    } catch {
-      /* Projekt liegt nicht in dieser Region */
+    for (const tc of tcCandidates(s)) {
+      try {
+        const project = await http<{ rootId?: string; id?: string }>(token, tc + `projects/${encodeURIComponent(projectId)}`);
+        const pset = psetOf(s);
+        if (!pset) {
+          errors.push(`${s.location}: Projekt gefunden, aber keine Pset-Adresse`);
+          continue;
+        }
+        if (!project?.rootId) {
+          errors.push(`${s.location}: Projekt ohne rootId`);
+          continue;
+        }
+        log.add(`Region: ${s.location ?? "?"} (Core ${shortUrl(tc)}, Pset ${shortUrl(pset)})`);
+        return { tcApi: tc, psetApi: pset, rootId: project.rootId };
+      } catch (e) {
+        errors.push(String((e as Error).message ?? e));
+      }
     }
   }
-  throw new Error("Region des Projekts konnte nicht ermittelt werden.");
+  errors.forEach((e) => log.add(`Region-Versuch: ${e}`));
+  throw new Error("Region des Projekts konnte nicht ermittelt werden. Details unter „Diagnose“.");
 }
 
 /** Property Set Service (REST, Pfade wie im offiziellen trimble-connect-sdk). */
