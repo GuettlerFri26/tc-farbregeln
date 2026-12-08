@@ -5,15 +5,15 @@ import type { BuiltinRuleSpec, PsetDefinition, Rule, RuleSet } from "./types";
  * Eigenschaftssatz „WPK“, Eigenschaft „Status“:
  *   „i.O.“   → grün
  *   „n.i.O.“ → rot
- * Verglichen wird auf exakte Gleichheit (ohne Groß-/Kleinschreibung, Leerzeichen am Rand ignoriert),
- * da „n.i.O.“ den Text „i.O.“ enthält.
+ * Verglichen wird auf Gleichheit, wobei Groß-/Kleinschreibung, Punkte und Leerzeichen ignoriert werden
+ * („i.O“, „i.O.“, „IO“ → io; „n.i.O“ → nio). Kein „enthält“, da „n.i.O.“ den Text „i.O.“ enthält.
  */
 export const BUILTIN_ID = "builtin-wpk-status";
 export const BUILTIN_NAME = "WPK-Status (fest eingebaut)";
 
 export const BUILTIN_SPECS: BuiltinRuleSpec[] = [
-  { defName: "WPK", prop: "Status", condition: "equals", value: "i.O.", color: "#1e9e4a", transparency: 0 },
-  { defName: "WPK", prop: "Status", condition: "equals", value: "n.i.O.", color: "#d62f2f", transparency: 0 },
+  { defName: "WPK", prop: "Status", condition: "equals", value: "i.O.", loose: true, color: "#1e9e4a", transparency: 0 },
+  { defName: "WPK", prop: "Status", condition: "equals", value: "n.i.O.", loose: true, color: "#d62f2f", transparency: 0 },
 ];
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -34,6 +34,7 @@ export function buildBuiltinRuleSet(defs: PsetDefinition[], libNames: Map<string
         prop: prop?.key ?? spec.prop,
         condition: spec.condition,
         value: spec.value,
+        loose: spec.loose,
         color: spec.color,
         transparency: spec.transparency,
       });

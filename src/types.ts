@@ -16,6 +16,8 @@ export interface Rule {
   prop: string;
   condition: Condition;
   value?: string;
+  /** Toleranter Vergleich: Punkte und Leerzeichen werden ignoriert („i.O“ = „i.O.“ = „IO“). */
+  loose?: boolean;
   /** Farbe als #rrggbb */
   color: string;
   /** Transparenz 0 (deckend) … 100 (unsichtbar) */
@@ -40,6 +42,7 @@ export interface BuiltinRuleSpec {
   prop: string;
   condition: Condition;
   value?: string;
+  loose?: boolean;
   color: string;
   transparency: number;
 }

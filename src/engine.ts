@@ -23,6 +23,11 @@ function valueText(v: unknown): string {
   return String(v);
 }
 
+/** Für tolerante Vergleiche: Kleinbuchstaben, ohne Punkte und Leerzeichen. */
+export function looseNorm(s: string): string {
+  return s.toLowerCase().replace(/[.\s]/g, "");
+}
+
 export function ruleMatches(rule: Rule, entry: Entry | undefined): boolean {
   if (!entry) return false;
   if (!rule.prop) return rule.condition === "exists";
@@ -33,7 +38,7 @@ export function ruleMatches(rule: Rule, entry: Entry | undefined): boolean {
     case "exists":
       return text !== "";
     case "equals":
-      return text.toLowerCase() === want;
+      return rule.loose ? looseNorm(text) === looseNorm(want) : text.toLowerCase() === want;
     case "contains":
       return want !== "" && text.toLowerCase().includes(want);
   }
@@ -132,11 +137,28 @@ export class Engine {
     return changed;
   }
 
-  private async fetchAll(): Promise<string[]> {
+  private async fetchAll(verbose = false): Promise<string[]> {
     const changed: string[] = [];
     for (const { libId, defId } of this.usedDefs()) {
       const items = await this.pset.listByDefinition(libId, defId);
       changed.push(...this.store(libId, defId, items, true));
+      if (verbose) {
+        const sample = items[0];
+        const rules = (this.ruleSet?.rules ?? []).filter((r) => r.libId === libId && r.defId === defId);
+        const props = rules.map((r) => r.prop).filter(Boolean);
+        const values = new Map<string, number>();
+        for (const it of items) {
+          for (const pr of props) {
+            const t = valueText((it.props ?? {})[pr]).trim() || "(leer)";
+            values.set(t, (values.get(t) ?? 0) + 1);
+          }
+        }
+        log.add(
+          `Definition ${defId}: ${items.length} Objekte mit Property Set.` +
+            (sample ? ` Beispiel-Link: ${sample.link}; Eigenschaften: ${Object.keys(sample.props ?? {}).join(", ") || "(keine)"}.` : "") +
+            (props.length ? ` Werte von ${props.join("/")}: ${[...values].slice(0, 10).map(([v, n]) => `„${v}“×${n}`).join(", ")}` : ""),
+        );
+      }
     }
     return changed;
   }
@@ -202,10 +224,16 @@ export class Engine {
   applyFull(reason: string, refetch = true): Promise<void> {
     return this.run("Werte Regeln aus …", async () => {
       if (!this.enabled || !this.ruleSet) return;
-      if (refetch) await this.fetchAll();
+      if (!this.ruleSet.rules.length) log.add(`Regelsatz „${this.ruleSet.name}“ hat keine (aufgelösten) Regeln.`);
+      if (refetch) await this.fetchAll(true);
       this.applied.clear();
       const guids = this.allGuids();
       await this.mapGuids(guids, true);
+      const mapped = new Set<string>();
+      this.runtime.forEach((m) => m.forEach((id, g) => id >= 0 && mapped.add(g)));
+      const matching = guids.filter((g) => this.colorFor(g)).length;
+      log.add(`${guids.length} GUIDs, davon ${mapped.size} in geladenen Modellen gefunden, ${matching} erfüllen eine Regel.`);
+      if (guids.length && !mapped.size) log.add(`Beispiel-GUID ohne Treffer im Modell: ${guids[0]}`);
       const others = this.othersColor();
       await this.viewer.setColor("all", others);
       await this.paint(guids, true);

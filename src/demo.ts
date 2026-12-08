@@ -9,7 +9,7 @@ import type {
 } from "./types";
 import { ConflictError } from "./types";
 
-const STATUS = ["i.O.", "n.i.O.", "offen"];
+const STATUS = ["i.O", "n.i.O.", "offen"];
 const NAHT = ["Kehlnaht", "Stumpfnaht", "HV-Naht"];
 
 interface DemoObject {
