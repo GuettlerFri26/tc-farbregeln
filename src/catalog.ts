@@ -7,6 +7,8 @@ export class Catalog {
   definitions: PsetDefinition[] = [];
   /** Beim Durchsuchen gefundene Bibliotheks-IDs (zusätzlich zu den manuell eingetragenen) */
   discoveredLibIds = new Set<string>();
+  /** true, wenn Treffer nur mit URL-kodierter GUID im Link kamen */
+  linkEncoded = false;
 
   constructor(private pset: PsetPort, private viewer: ViewerPort) {}
 
@@ -43,6 +45,7 @@ export class Catalog {
         const psets = await this.pset.listForLink(link).catch(() => []);
         if (psets.length) {
           hits++;
+          this.linkEncoded = link !== variants[0];
           psets.forEach((p) => this.discoveredLibIds.add(p.libId));
           break;
         }

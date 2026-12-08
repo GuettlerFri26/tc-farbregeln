@@ -27,7 +27,7 @@ async function startConnect(): Promise<void> {
   const app = new App(root, { projectId: project.id, viewer, store, catalog, engine, demo: false });
 
   // Neuauswertung nach Laden/Entladen von Modellen bzw. Modellversionen
-  const modelsChanged = debounce(() => void engine.onModelsChanged(), 1500);
+  const modelsChanged = debounce(() => void app.onModelsLoaded(), 1500);
   events.on("viewer.onModelStateChanged", modelsChanged);
   events.on("viewer.onModelReset", debounce(() => void engine.applyFull("Viewer zurückgesetzt", false), 800));
 

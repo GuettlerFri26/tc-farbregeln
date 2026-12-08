@@ -83,6 +83,7 @@ export class App {
   private async loadCatalog(discover: boolean): Promise<void> {
     try {
       if (discover) await this.d.catalog.discover();
+      this.d.engine.linkEncoded = this.d.catalog.linkEncoded;
       await this.d.catalog.load(this.config.libraryIds);
     } catch (e) {
       log.add(`Bibliotheken: ${String(e)}`);
@@ -161,6 +162,17 @@ export class App {
     // Connect setzt beim Öffnen die gespeicherten Ansichtsfarben; danach neu einfärben.
     await new Promise((r) => setTimeout(r, 800));
     await this.setActive(b.ruleSetId);
+  }
+
+  /** Nach dem Laden von Modellen: Falls noch keine Bibliothek bekannt ist, erneut suchen. */
+  async onModelsLoaded(): Promise<void> {
+    if (!this.d.catalog.libraries.length) {
+      await this.loadCatalog(true);
+      this.render();
+      await this.d.engine.activate(this.activeSet());
+    } else {
+      await this.d.engine.onModelsChanged();
+    }
   }
 
   async onViewsChanged(): Promise<void> {

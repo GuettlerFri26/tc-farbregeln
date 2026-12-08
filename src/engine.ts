@@ -147,7 +147,9 @@ export class Engine {
     const changed: string[] = [];
     for (const { libId, defId } of this.usedDefs()) {
       const items =
-        libId === VIEWER_LIB ? await this.viewerInstances(defId, await this.viewer.getAllObjects(), verbose) : await this.pset.listByDefinition(libId, defId);
+        libId === VIEWER_LIB
+          ? await this.viewerInstances(defId, await this.viewer.getAllObjects(), verbose)
+          : await this.psetInstances(libId, defId, verbose);
       changed.push(...this.store(libId, defId, items, true));
       if (verbose) {
         const sample = items[0];
@@ -168,6 +170,66 @@ export class Engine {
       }
     }
     return changed;
+  }
+
+  /** Je Definition gemerkt: Liefert die Liste „psets je Definition“ nichts, wird je Objekt abgefragt. */
+  private perObjectDefs = new Set<string>();
+  /** Link-Schreibweise, mit der die Bibliothekssuche Treffer hatte */
+  linkEncoded = false;
+
+  private async psetInstances(libId: string, defId: string, verbose: boolean): Promise<PsetInstance[]> {
+    const k = defKey(libId, defId);
+    if (!this.perObjectDefs.has(k)) {
+      try {
+        const items = await this.pset.listByDefinition(libId, defId);
+        if (items.length) return items;
+        if (verbose) log.add(`Liste je Definition ${defId} ist leer – frage je Objekt der geladenen Modelle ab.`);
+      } catch (e) {
+        log.add(`Liste je Definition ${defId} nicht abrufbar (${String((e as Error).message ?? e)}) – frage je Objekt ab.`);
+      }
+    }
+    const items = await this.perObject(libId, defId, verbose);
+    if (items.length) this.perObjectDefs.add(k);
+    return items;
+  }
+
+  /** Alle GUIDs der geladenen Modelle */
+  private async modelGuids(): Promise<string[]> {
+    const out: string[] = [];
+    for (const m of await this.viewer.getAllObjects()) {
+      for (let i = 0; i < m.ids.length; i += 2000) out.push(...(await this.viewer.runtimeToGuids(m.modelId, m.ids.slice(i, i + 2000))));
+    }
+    return [...new Set(out)];
+  }
+
+  private linkOf(g: string): string {
+    return this.linkEncoded ? `frn:entity:${encodeURIComponent(g)}` : `frn:entity:${g}`;
+  }
+
+  /** Fragt das Property Set für jedes Objekt der geladenen Modelle ab (gebündelt, sonst einzeln). */
+  private async perObject(libId: string, defId: string, verbose: boolean): Promise<PsetInstance[]> {
+    const guids = await this.modelGuids();
+    const keys = guids.map((g) => ({ link: this.linkOf(g), libId, defId }));
+    let items: PsetInstance[] = [];
+    let mode = "batch-get";
+    try {
+      for (let i = 0; i < keys.length; i += 100) items.push(...(await this.pset.batchGet(keys.slice(i, i + 100))));
+    } catch (e) {
+      mode = "einzeln";
+      log.add(`batch-get nicht möglich (${String((e as Error).message ?? e)}) – Einzelabfrage.`);
+      items = [];
+      let next = 0;
+      const worker = async () => {
+        while (next < keys.length) {
+          const key = keys[next++];
+          const list = await this.pset.listForLink(key.link).catch(() => []);
+          items.push(...list.filter((p) => p.libId === libId && p.defId === defId));
+        }
+      };
+      await Promise.all(Array.from({ length: 6 }, worker));
+    }
+    if (verbose) log.add(`Je Objekt (${mode}): ${guids.length} Objekte abgefragt, ${items.length} mit ${defId}.`);
+    return items;
   }
 
   /**
@@ -309,11 +371,15 @@ export class Engine {
       for (const { libId, defId } of this.usedDefs()) {
         const map = this.cache.get(defKey(libId, defId)) ?? new Map<string, Entry>();
         const template = map.values().next().value?.link;
-        const keys = guids.map((g) => ({ link: map.get(g)?.link ?? linkFor(g, template), libId, defId }));
+        const keys = guids.map((g) => ({ link: map.get(g)?.link ?? (template ? linkFor(g, template) : this.linkOf(g)), libId, defId }));
         const items =
           libId === VIEWER_LIB
             ? await this.viewerInstances(defId, sel.map((x) => ({ modelId: x.modelId, ids: x.ids.slice(0, 200) })))
-            : await this.pset.batchGet(keys);
+            : await this.pset.batchGet(keys).catch(async () => {
+                const out: PsetInstance[] = [];
+                for (const k of keys) out.push(...(await this.pset.listForLink(k.link).catch(() => [])).filter((p) => p.libId === libId && p.defId === defId));
+                return out;
+              });
         const got = new Set(items.map((i) => guidFromLink(i.link)));
         changed.push(...this.store(libId, defId, items, false));
         // Attribut entfernt?
