@@ -99,6 +99,19 @@ export class DemoViewer implements ViewerPort {
     sel.forEach((o) => by.set(o.modelId, [...(by.get(o.modelId) ?? []), o.id]));
     return [...by].map(([modelId, ids]) => ({ modelId, ids }));
   }
+  async getAllObjects(): Promise<ModelIds[]> {
+    const by = new Map<string, number[]>();
+    this.w.objects.forEach((o) => by.set(o.modelId, [...(by.get(o.modelId) ?? []), o.id]));
+    return [...by].map(([modelId, ids]) => ({ modelId, ids }));
+  }
+  async getPropertySets(modelId: string, ids: number[]) {
+    return this.w.objects
+      .filter((o) => o.modelId === modelId && ids.includes(o.id))
+      .map((o) => {
+        const p = this.w.psets.get(`frn:entity:${o.guid}|wpk`);
+        return { id: o.id, sets: p ? [{ name: "WPK", props: p.props }] : [] };
+      });
+  }
   async getViews(): Promise<ViewInfo[]> {
     return [
       { id: "view-1", name: "Achse A – Schweißnähte" },

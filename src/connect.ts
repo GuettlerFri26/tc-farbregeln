@@ -132,6 +132,28 @@ export class WorkspaceViewer implements ViewerPort {
     return (sel ?? []).map((s) => ({ modelId: s.modelId, ids: s.objectRuntimeIds ?? [] }));
   }
 
+  async getAllObjects(): Promise<ModelIds[]> {
+    const all = await this.api.viewer.getObjects();
+    return (all ?? []).map((m) => ({ modelId: m.modelId, ids: m.objects.map((o) => o.id) }));
+  }
+
+  async getPropertySets(modelId: string, ids: number[]) {
+    const out: { id: number; sets: { name: string; props: Record<string, unknown> }[] }[] = [];
+    for (const part of chunk(ids, 500)) {
+      const res = await this.api.viewer.getObjectProperties(modelId, part);
+      for (const o of res ?? []) {
+        out.push({
+          id: o.id,
+          sets: (o.properties ?? []).map((ps) => ({
+            name: ps.name ?? "",
+            props: Object.fromEntries((ps.properties ?? []).map((p) => [p.name, p.value])),
+          })),
+        });
+      }
+    }
+    return out;
+  }
+
   async getViews(): Promise<ViewInfo[]> {
     const views = await this.api.view.getViews();
     return (views ?? [])

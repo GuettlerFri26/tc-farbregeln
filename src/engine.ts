@@ -1,4 +1,5 @@
 import type { ColorRGBA, ModelIds, OthersMode, PsetInstance, PsetPort, Rule, RuleSet, ViewerPort } from "./types";
+import { VIEWER_LIB } from "./types";
 import { guidFromLink, hexToRgba, log, sleep } from "./util";
 
 interface Entry {
@@ -140,7 +141,8 @@ export class Engine {
   private async fetchAll(verbose = false): Promise<string[]> {
     const changed: string[] = [];
     for (const { libId, defId } of this.usedDefs()) {
-      const items = await this.pset.listByDefinition(libId, defId);
+      const items =
+        libId === VIEWER_LIB ? await this.viewerInstances(defId, await this.viewer.getAllObjects(), verbose) : await this.pset.listByDefinition(libId, defId);
       changed.push(...this.store(libId, defId, items, true));
       if (verbose) {
         const sample = items[0];
@@ -161,6 +163,43 @@ export class Engine {
       }
     }
     return changed;
+  }
+
+  /**
+   * Liest einen Eigenschaftssatz (per Name) aus den Objekteigenschaften des Viewers und liefert
+   * Einträge im selben Format wie der Property Set Service (Link = frn:entity:GUID).
+   */
+  private async viewerInstances(setName: string, objects: ModelIds[], verbose = false): Promise<PsetInstance[]> {
+    const out: PsetInstance[] = [];
+    const want = setName.trim().toLowerCase();
+    const seenSets = new Set<string>();
+    let scanned = 0;
+    for (const m of objects) {
+      const props = await this.viewer.getPropertySets(m.modelId, m.ids);
+      scanned += props.length;
+      const hits: { id: number; props: Record<string, unknown> }[] = [];
+      for (const o of props) {
+        o.sets.forEach((x) => seenSets.add(x.name));
+        const set = o.sets.find((x) => x.name.trim().toLowerCase() === want);
+        if (set) hits.push({ id: o.id, props: set.props });
+      }
+      if (!hits.length) continue;
+      const guids = await this.viewer.runtimeToGuids(m.modelId, hits.map((h) => h.id));
+      hits.forEach((h, i) => {
+        const g = guids[i];
+        if (!g) return;
+        // Versionsersatz: Inhalt der Eigenschaften (für die Änderungserkennung)
+        const v = hashText(JSON.stringify(h.props));
+        out.push({ link: `frn:entity:${g}`, libId: VIEWER_LIB, defId: setName, v, props: h.props });
+      });
+    }
+    if (verbose) {
+      log.add(
+        `Viewer: ${scanned} Objekte gelesen, ${out.length} mit Eigenschaftssatz „${setName}“.` +
+          (out.length ? "" : ` Vorhandene Eigenschaftssätze: ${[...seenSets].slice(0, 30).join(", ") || "(keine)"}`),
+      );
+    }
+    return out;
   }
 
   private allGuids(): string[] {
@@ -266,7 +305,10 @@ export class Engine {
         const map = this.cache.get(defKey(libId, defId)) ?? new Map<string, Entry>();
         const template = map.values().next().value?.link;
         const keys = guids.map((g) => ({ link: map.get(g)?.link ?? linkFor(g, template), libId, defId }));
-        const items = await this.pset.batchGet(keys);
+        const items =
+          libId === VIEWER_LIB
+            ? await this.viewerInstances(defId, sel.map((x) => ({ modelId: x.modelId, ids: x.ids.slice(0, 200) })))
+            : await this.pset.batchGet(keys);
         const got = new Set(items.map((i) => guidFromLink(i.link)));
         changed.push(...this.store(libId, defId, items, false));
         // Attribut entfernt?
@@ -332,6 +374,12 @@ export class Engine {
     });
     return [...s].sort().slice(0, 100);
   }
+}
+
+function hashText(t: string): number {
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+  return h;
 }
 
 function linkFor(guid: string, template?: string): string {

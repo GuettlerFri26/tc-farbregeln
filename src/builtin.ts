@@ -1,4 +1,5 @@
 import type { BuiltinRuleSpec, PsetDefinition, Rule, RuleSet } from "./types";
+import { VIEWER_LIB } from "./types";
 
 /**
  * Fest eingebaute Farbregel (Vorgabe Friedrich, 08.12.2026):
@@ -22,7 +23,25 @@ const norm = (s: string) => s.trim().toLowerCase();
 export function buildBuiltinRuleSet(defs: PsetDefinition[], libNames: Map<string, string>): RuleSet {
   const rules: Rule[] = [];
   BUILTIN_SPECS.forEach((spec, i) => {
-    for (const d of defs.filter((d) => norm(d.name) === norm(spec.defName))) {
+    const found = defs.filter((d) => norm(d.name) === norm(spec.defName));
+    if (!found.length) {
+      // Eigenschaftssatz nicht im Property Set Service gefunden → Werte direkt aus den Objekteigenschaften im Viewer lesen.
+      rules.push({
+        id: `${BUILTIN_ID}-${i}-viewer`,
+        libId: VIEWER_LIB,
+        libName: "Objekteigenschaften (Viewer)",
+        defId: spec.defName,
+        defName: spec.defName,
+        prop: spec.prop,
+        condition: spec.condition,
+        value: spec.value,
+        loose: spec.loose,
+        color: spec.color,
+        transparency: spec.transparency,
+      });
+      return;
+    }
+    for (const d of found) {
       const prop =
         d.props.find((p) => norm(p.key) === norm(spec.prop)) ?? d.props.find((p) => norm(p.label) === norm(spec.prop));
       rules.push({

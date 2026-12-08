@@ -27,7 +27,13 @@ export class Catalog {
    * Daher: Stichprobe von Objekten der geladenen Modelle → deren Property Sets → libId.
    */
   async discover(sampleSize = 40): Promise<number> {
-    const guids = await this.viewer.sampleGuids(sampleSize);
+    // Ausgewählte Objekte zuerst prüfen (dort sieht der Nutzer die Attribute), dann Stichprobe.
+    const selected: string[] = [];
+    for (const s of await this.viewer.getSelection().catch(() => [])) {
+      selected.push(...(await this.viewer.runtimeToGuids(s.modelId, s.ids.slice(0, 20))));
+    }
+    const guids = [...new Set([...selected, ...(await this.viewer.sampleGuids(sampleSize))])];
+    if (guids[0]) log.add(`Bibliothekssuche: Beispiel-Link frn:entity:${guids[0]} (${selected.length} ausgewählte Objekte zuerst).`);
     let hits = 0;
     let found = 0;
     for (const g of guids) {

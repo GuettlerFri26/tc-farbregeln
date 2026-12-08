@@ -120,6 +120,10 @@ export interface ViewerPort {
   runtimeToGuids(modelId: string, ids: number[]): Promise<string[]>;
   setColor(target: ModelIds[] | "all", color: ColorRGBA | "reset"): Promise<void>;
   getSelection(): Promise<ModelIds[]>;
+  /** Alle Objekte der geladenen Modelle (Laufzeit-IDs). */
+  getAllObjects(): Promise<ModelIds[]>;
+  /** Eigenschaftssätze von Objekten, wie der Viewer sie liefert (Name → Eigenschaften). */
+  getPropertySets(modelId: string, ids: number[]): Promise<{ id: number; sets: { name: string; props: Record<string, unknown> }[] }[]>;
   getViews(): Promise<ViewInfo[]>;
   selectView(viewId: string): Promise<void>;
 }
@@ -144,5 +148,8 @@ export interface StorePort {
   /** Speichert; wirft ConflictError, wenn sich die Datei seit expectedVersion geändert hat. */
   save(config: SharedConfig, expectedVersion: string | null): Promise<string>;
 }
+
+/** Pseudo-Bibliothek: Werte werden aus den Objekteigenschaften im Viewer gelesen (defId = Name des Eigenschaftssatzes). */
+export const VIEWER_LIB = "viewer";
 
 export class ConflictError extends Error {}

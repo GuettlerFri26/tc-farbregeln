@@ -88,7 +88,8 @@ export class App {
       log.add(`Bibliotheken: ${String(e)}`);
     }
     this.builtin = buildBuiltinRuleSet(this.d.catalog.definitions, this.d.catalog.libNames());
-    if (!this.builtin.rules.length) log.add(`Eigenschaftssatz „${BUILTIN_SPECS[0].defName}“ nicht gefunden – feste Regel wirkt noch nicht.`);
+    if (this.builtin.rules.some((r) => r.libId === "viewer"))
+      log.add(`Eigenschaftssatz „${BUILTIN_SPECS[0].defName}“ nicht im Property Set Service gefunden – Werte werden aus den Objekteigenschaften im Viewer gelesen.`);
   }
 
   // ---------- Zustand ----------
