@@ -143,8 +143,9 @@ export class PsetClient implements PsetPort {
   }
 
   async getLibrary(libId: string): Promise<PsetLibrary> {
-    const lib = await http<{ id: string; name: string }>(this.token, this.base + `libs/${encodeURIComponent(libId)}`);
-    return { id: lib.id, name: lib.name };
+    const lib = await http<{ id?: string; name?: string }>(this.token, this.base + `libs/${encodeURIComponent(libId)}`);
+    // Bibliotheken dürfen in Connect einen leeren Namen haben → ID als Ersatz anzeigen.
+    return { id: lib.id || libId, name: (lib.name ?? "").trim() || `Bibliothek ohne Namen (${libId.slice(0, 8)}…)` };
   }
 
   async listDefinitions(libId: string): Promise<PsetDefinition[]> {
@@ -153,7 +154,7 @@ export class PsetClient implements PsetPort {
     );
     return defs
       .filter((d) => !d.deleted)
-      .map((d) => ({ libId, id: d.id, name: d.name, props: propsFromSchema(d.schema) }));
+      .map((d) => ({ libId, id: d.id, name: (d.name ?? "").trim() || d.id, props: propsFromSchema(d.schema) }));
   }
 
   async listByDefinition(libId: string, defId: string): Promise<PsetInstance[]> {
